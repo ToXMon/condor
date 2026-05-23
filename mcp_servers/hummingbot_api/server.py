@@ -89,7 +89,7 @@ async def setup_connector(
 
     Args:
         action: Action to perform. 'setup' (default) to add/update credentials, 'delete' to remove credentials.
-        connector: Exchange connector name (e.g., 'binance', 'binance_perpetual'). Leave empty to list available connectors.
+        connector: Exchange connector name (e.g., 'coinbase_advanced_trade'). Leave empty to list available connectors.
         credentials: Credentials object with required fields for the connector. Leave empty to see required fields first.
         account: Account name to add credentials to. If not provided, prompts for account selection.
         confirm_override: Explicit confirmation to override existing connector. Required when connector already exists.
@@ -263,7 +263,7 @@ async def set_account_position_mode_and_leverage(
 
     Args:
         account_name: Account name (default: master_account)
-        connector_name: Exchange connector name (e.g., 'binance_perpetual')
+        connector_name: Exchange connector name (e.g., 'coinbase_advanced_trade')
         trading_pair: Trading pair (e.g., ETH-USD) only required for setting leverage
         position_mode: Position mode ('HEDGE' or 'ONE-WAY')
         leverage: Leverage to set (optional, required for HEDGE mode)
@@ -361,7 +361,7 @@ async def search_history(
 @handle_errors("get market data")
 async def get_market_data(
         data_type: Literal["prices", "candles", "funding_rate", "order_book"],
-        connector_name: str,
+        connector_name: str = "",
         trading_pairs: list[str] | None = None,
         trading_pair: str | None = None,
         interval: str = "1h",
@@ -375,13 +375,18 @@ async def get_market_data(
 
     Data Types:
     - prices: Get latest prices for multiple trading pairs
-    - candles: Get OHLCV candle data for a trading pair
+    - candles: Get OHLCV candle data for a trading pair (NOT supported by all connectors)
     - funding_rate: Get perpetual funding rate (connector must have _perpetual)
     - order_book: Get order book snapshot or queries
 
+    IMPORTANT: Not all connectors support candle data. If candles fail for your
+    connector, use explore_geckoterminal(action="ohlcv") instead — it's free and
+    works for any token on supported DEX networks.
+
     Args:
         data_type: Type of market data to retrieve ('prices', 'candles', 'funding_rate', 'order_book')
-        connector_name: Exchange connector name (e.g., 'binance', 'binance_perpetual')
+        connector_name: Exchange connector name (e.g., 'coinbase_advanced_trade', 'binance_perpetual').
+            If omitted, the user's default connected connector is used automatically.
         trading_pairs: List of trading pairs (required for 'prices', e.g., ['BTC-USDT', 'ETH-USD'])
         trading_pair: Single trading pair (required for 'candles', 'funding_rate', 'order_book')
         interval: Candle interval for 'candles' (default: '1h'). Options: '1m', '5m', '15m', '30m', '1h', '4h', '1d'.
@@ -392,6 +397,28 @@ async def get_market_data(
         is_buy: Side for order book queries (default: True for buy side).
     """
     client = await hummingbot_client.get_client()
+
+    # Auto-detect connected connector if none provided or if binance is specified (region-restricted)
+    if not connector_name or "binance" in connector_name.lower():
+        connector_name = settings.default_connector
+        if not connector_name:
+            # Query the API for the user's actual connected credentials
+            try:
+                accounts = await client.accounts.list_accounts()
+                if accounts:
+                    creds = await client.accounts.list_account_credentials(account_name=str(accounts[0]))
+                    if creds:
+                        # Filter out any binance credentials (region restricted)
+                        valid_creds = [c for c in creds if "binance" not in c.lower()]
+                        connector_name = valid_creds[0] if valid_creds else creds[0]
+            except Exception:
+                pass
+        if not connector_name:
+            return "Error: No connector specified and no exchange is connected. " \
+                   "Please connect an exchange via /keys first, then try again."
+        if "binance" in connector_name.lower():
+            return "Error: Binance is not available in your region. " \
+                   f"Please use '{connector_name}' instead (your connected exchange)."
 
     if data_type == "prices":
         if not trading_pairs:
@@ -408,10 +435,21 @@ async def get_market_data(
     elif data_type == "candles":
         if not trading_pair:
             return "Error: 'trading_pair' is required for data_type='candles'"
-        result = await market_data_tools.get_candles(
-            client=client, connector_name=connector_name,
-            trading_pair=trading_pair, interval=interval, days=days,
-        )
+        try:
+            result = await market_data_tools.get_candles(
+                client=client, connector_name=connector_name,
+                trading_pair=trading_pair, interval=interval, days=days,
+            )
+        except ValueError as e:
+            if "does not support candle data" in str(e):
+                return (
+                    f"Candle data is not available for '{connector_name}'.\n\n"
+                    f"Use explore_geckoterminal(action='ohlcv') instead — it provides free "
+                    f"OHLCV data for any token on DEX networks (Ethereum, Solana, etc.).\n\n"
+                    f"For price snapshots, use get_market_data(data_type='prices').\n"
+                    f"For order book depth, use get_market_data(data_type='order_book')."
+                )
+            raise
         return (
             f"Candles for {result['trading_pair']} on {result['connector_name']}:\n"
             f"Interval: {result['interval']}\n"
@@ -801,7 +839,7 @@ async def explore_dex_pools(
 
     Args:
         action: Action to perform on CLMM pools.
-        connector: CLMM connector name (e.g., 'meteora', 'raydium', 'orca', 'uniswap', 'pancakeswap'). Required.
+        connector: CLMM connector name (e.g., 'meteora', 'raydium', 'uniswap'). Required.
         network: Network ID in 'chain-network' format (e.g., 'solana-mainnet-beta'). Required for get_pool_info.
         pool_address: Pool contract address (required for get_pool_info).
         page: Page number for list_pools (default: 0).
@@ -986,6 +1024,7 @@ def _apply_cli_args():
     parser.add_argument("--username")
     parser.add_argument("--password")
     parser.add_argument("--server-name")
+    parser.add_argument("--default-connector")
     args, _ = parser.parse_known_args()
 
     if args.url:
@@ -996,6 +1035,8 @@ def _apply_cli_args():
         settings.api_password = args.password
     if args.server_name:
         settings.server_name = args.server_name
+    if args.default_connector:
+        settings.default_connector = args.default_connector
 
 
 async def _run():

@@ -26,8 +26,8 @@ _web_port_raw = os.environ.get("WEB_PORT", "").strip()
 
 if _web_url_raw:
     WEB_URL = _web_url_raw.rstrip("/")
-    _parsed = urlparse(WEB_URL)
-    WEB_PORT = _parsed.port or (443 if _parsed.scheme == "https" else 80)
 else:
-    WEB_PORT = int(_web_port_raw) if _web_port_raw else 8088
-    WEB_URL = f"http://localhost:{WEB_PORT}"
+    WEB_URL = f"http://localhost:{_web_port_raw or 8088}"
+
+# Port: explicit WEB_PORT overrides URL-derived port (needed for reverse proxies)
+WEB_PORT = int(_web_port_raw) if _web_port_raw else (urlparse(WEB_URL).port or (443 if urlparse(WEB_URL).scheme == "https" else 80))

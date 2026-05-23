@@ -92,13 +92,14 @@ def _infer_tool_filter_mode(model_name: str) -> str:
 # Model prefix → pydantic-ai model string mapping
 # Users set agent_key like "ollama:llama3.1:70b" or "openai:gpt-4o"
 # which maps directly to pydantic-ai model identifiers.
-PYDANTIC_AI_PREFIXES = frozenset({"ollama", "openai", "groq", "anthropic", "google", "lmstudio", "openrouter"})
+PYDANTIC_AI_PREFIXES = frozenset({"ollama", "openai", "groq", "anthropic", "google", "lmstudio", "openrouter", "zhipu"})
 
 # Default base URLs for local model providers and OpenRouter
 DEFAULT_BASE_URLS: dict[str, str] = {
     "ollama": "http://localhost:11434/v1",
     "lmstudio": "http://localhost:1234/v1",
     "openrouter": "https://openrouter.ai/api/v1",
+    "zhipu": "https://api.z.ai/api/coding/paas/v4",
 }
 
 
@@ -158,6 +159,8 @@ class PydanticAIClient:
           - openrouter:model → OpenAI-compat at https://openrouter.ai/api/v1,
                                requires OPENROUTER_API_KEY; model id must be
                                explicit (e.g. "openrouter:anthropic/claude-sonnet-4-5").
+          - zhipu:model      → OpenAI-compat at https://api.z.ai/api/paas/v4,
+                               requires ZHIPU_API_KEY (or OPENAI_API_KEY fallback).
           - openai:model     → OpenAI API (or custom base_url for vLLM, etc.)
           - groq/anthropic   → standard pydantic-ai resolution
         """
@@ -187,6 +190,21 @@ class PydanticAIClient:
             )
             return OpenAIModel(model_id, provider=provider)
 
+        # Zhipu AI (z.ai): OpenAI-compatible cloud provider, requires API key.
+        # Handled before the generic branch so we can enforce key presence.
+        if prefix == "zhipu":
+            api_key = os.environ.get("ZHIPU_API_KEY") or os.environ.get("OPENAI_API_KEY")
+            if not api_key:
+                raise RuntimeError(
+                    "ZHIPU_API_KEY (or OPENAI_API_KEY) is not set. "
+                    "Add it to your .env to use zhipu:* models."
+                )
+            base_url = base_url or DEFAULT_BASE_URLS["zhipu"]
+            if not model_id:
+                model_id = os.environ.get("ZHIPU_MODEL", "glm-5.1")
+            provider = OpenAIProvider(base_url=base_url, api_key=api_key)
+            return OpenAIModel(model_id, provider=provider)
+
         # Local providers: always use OpenAI-compatible endpoint with default URL
         if prefix in DEFAULT_BASE_URLS:
             base_url = base_url or DEFAULT_BASE_URLS[prefix]
@@ -195,9 +213,10 @@ class PydanticAIClient:
             provider = OpenAIProvider(base_url=base_url, api_key="not-needed")
             return OpenAIModel(model_id, provider=provider)
 
-        # OpenAI with custom base_url (vLLM, TGI, etc.)
+        # OpenAI with custom base_url (vLLM, TGI, z.ai, etc.)
         if prefix == "openai" and base_url:
-            provider = OpenAIProvider(base_url=base_url, api_key="not-needed")
+            api_key = os.environ.get("OPENAI_API_KEY", "not-needed")
+            provider = OpenAIProvider(base_url=base_url, api_key=api_key)
             return OpenAIModel(model_id, provider=provider)
 
         # Standard pydantic-ai resolution (openai, groq, anthropic, google)
@@ -210,8 +229,10 @@ class PydanticAIClient:
         For ollama/lmstudio with model strings like "ollama:" (no explicit model),
         prefer an env override and then probe known model-list endpoints.
         """
-        env_override = os.environ.get("CONDOR_DEFAULT_LOCAL_MODEL") or os.environ.get(
-            "OLLAMA_MODEL"
+        env_override = (
+            os.environ.get("CONDOR_DEFAULT_LOCAL_MODEL")
+            or os.environ.get("OLLAMA_MODEL")
+            or os.environ.get("ZHIPU_MODEL")
         )
         if env_override:
             return env_override
@@ -224,6 +245,9 @@ class PydanticAIClient:
             model_id = self._fetch_ollama_native_model(base_url)
             if model_id:
                 return model_id
+
+        if prefix == "zhipu":
+            return "glm-5.1"
 
         raise RuntimeError(
             f"No local model found for '{prefix}'. "

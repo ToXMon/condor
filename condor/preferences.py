@@ -106,7 +106,7 @@ PORTFOLIO_INTERVAL_OPTIONS = ["15m", "1h", "4h", "1d"]
 
 # CLOB trading defaults
 DEFAULT_CLOB_ACCOUNT = "master_account"
-DEFAULT_CLOB_CONNECTOR = "binance_perpetual"
+DEFAULT_CLOB_CONNECTOR = "coinbase_advanced_trade"
 DEFAULT_CLOB_PAIR = "BTC-USDT"
 DEFAULT_CLOB_ORDER_TYPE = "MARKET"
 DEFAULT_CLOB_SIDE = "BUY"
@@ -180,6 +180,7 @@ class DEXPrefs(TypedDict, total=False):
 
 class GeneralPrefs(TypedDict, total=False):
     active_server: Optional[str]
+    default_connector: Optional[str]  # Preferred exchange connector (e.g. 'coinbase_advanced_trade')
 
 
 class WalletNetworkPrefs(TypedDict, total=False):
@@ -228,9 +229,10 @@ class TradingAgentPrefs(TypedDict, total=False):
 
 
 class AgentPrefs(TypedDict, total=False):
-    default_agent: str       # "claude-code", "gemini", "codex", "copilot"
+    default_agent: str       # "claude-code", "gemini", "codex", "copilot", "zhipu:glm-5.1"
     show_tool_calls: bool    # Show tool call indicators (default True)
     tool_filter_mode: str    # "essential", "moderate", or "full" for PydanticAI models
+    model_base_url: str      # Custom OpenAI-compatible endpoint (zhipu, LM Studio, vLLM, etc.)
 
 
 class VoicePrefs(TypedDict, total=False):
@@ -315,6 +317,7 @@ def _get_default_preferences() -> UserPreferences:
         },
         "general": {
             "active_server": None,
+            "default_connector": None,
         },
         "gateway": {
             "wallet_networks": {},  # wallet_address -> list of enabled network IDs

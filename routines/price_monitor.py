@@ -21,8 +21,8 @@ CONTINUOUS = True
 class Config(BaseModel):
     """Live price monitor with configurable alerts."""
 
-    connector: str = Field(default="binance", description="CEX connector name")
-    trading_pair: str = Field(default="BTC-USDT", description="Trading pair to monitor")
+    connector: str = Field(default="coinbase_advanced_trade", description="CEX connector name")
+    trading_pair: str = Field(default="BTC-USD", description="Trading pair to monitor")
     threshold_pct: float = Field(default=1.0, description="Alert threshold in %")
     interval_sec: int = Field(default=10, description="Check interval in seconds")
 

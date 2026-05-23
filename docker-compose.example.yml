@@ -1,0 +1,181 @@
+# Condor + Hummingbot API — Docker Compose Stack
+#
+# Copy to docker-compose.yml and configure .env before starting.
+# All secrets are loaded from .env — never hardcode them here.
+#
+# Usage:
+#   cp docker-compose.example.yml docker-compose.yml
+#   cp .env.example .env           # fill in your values
+#   docker compose up -d
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+
+  # ──────────────────────────────────────────────
+  # Reverse Proxy (optional — use Caddy for auto-TLS)
+  # ──────────────────────────────────────────────
+  # caddy:
+  #   image: caddy:2-alpine
+  #   container_name: caddy
+  #   restart: unless-stopped
+  #   logging: *default-logging
+  #   ports:
+  #     - "80:80"
+  #     - "443:443"
+  #   volumes:
+  #     - ./Caddyfile:/etc/caddy/Caddyfile:ro
+  #     - caddy-data:/data
+  #     - caddy-config:/config
+  #   networks:
+  #     - condor-net
+
+  # ──────────────────────────────────────────────
+  # PostgreSQL — Hummingbot API Database
+  # ──────────────────────────────────────────────
+  hummingbot-postgres:
+    image: postgres:16
+    container_name: hummingbot-postgres
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      - POSTGRES_DB=hummingbot_api
+      - POSTGRES_USER=hbot
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-changeme}
+      - POSTGRES_INITDB_ARGS=--encoding=UTF8
+    volumes:
+      - hummingbot-postgres-data:/var/lib/postgresql/data
+    networks:
+      - condor-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hbot -d hummingbot_api"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+        reservations:
+          memory: 256m
+
+  # ──────────────────────────────────────────────
+  # EMQX — MQTT Message Broker
+  # ──────────────────────────────────────────────
+  hummingbot-broker:
+    image: emqx:5
+    container_name: hummingbot-broker
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      - EMQX_NAME=emqx
+      - EMQX_HOST=node1.emqx.local
+      - EMQX_CLUSTER__DISCOVERY_STRATEGY=static
+      - EMQX_CLUSTER__STATIC__SEEDS=[emqx@node1.emqx.local]
+    volumes:
+      - emqx-data:/opt/emqx/data
+      - emqx-log:/opt/emqx/log
+      - emqx-etc:/opt/emqx/etc
+    networks:
+      - condor-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:18083/api/v5/status >/dev/null 2>&1 || wget -qO- http://localhost:18083/api/v5/status >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+        reservations:
+          memory: 256m
+
+  # ──────────────────────────────────────────────
+  # Hummingbot API — Exchange Execution Layer
+  # ──────────────────────────────────────────────
+  hummingbot-api:
+    image: hummingbot/hummingbot-api:latest
+    container_name: hummingbot-api
+    restart: unless-stopped
+    logging: *default-logging
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./volumes/hummingbot-api/bots:/hummingbot-api/bots
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      - BROKER_HOST=hummingbot-broker
+      - DATABASE_URL=postgresql+asyncpg://hbot:${POSTGRES_PASSWORD:-changeme}@hummingbot-postgres:5432/hummingbot_api
+      - GATEWAY_URL=http://host.docker.internal:15888
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - condor-net
+    depends_on:
+      - hummingbot-postgres
+      - hummingbot-broker
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/docs')\""]
+      interval: 30s
+      timeout: 15s
+      retries: 5
+      start_period: 120s
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+        reservations:
+          memory: 512m
+
+  # ──────────────────────────────────────────────
+  # Condor — Telegram Bot + Web Dashboard
+  # ──────────────────────────────────────────────
+  condor:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: condor
+    restart: unless-stopped
+    logging: *default-logging
+    ports:
+      - "127.0.0.1:8088:8088"
+    env_file: .env
+    volumes:
+      - ./volumes/condor/data:/app/data
+      - ./volumes/condor/config.yml:/app/config.yml
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      - WEB_PORT=8088
+      - CONDOR_PERSISTENCE_FILE=/app/data/condor_bot_data.pickle
+    networks:
+      - condor-net
+    depends_on:
+      - hummingbot-api
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8088/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 2g
+        reservations:
+          memory: 512m
+
+volumes:
+  hummingbot-postgres-data:
+  emqx-data:
+  emqx-log:
+  emqx-etc:
+  # caddy-data:
+  # caddy-config:
+
+networks:
+  condor-net:
+    driver: bridge

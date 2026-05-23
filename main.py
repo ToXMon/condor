@@ -28,14 +28,6 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# Suppress httpx INFO-level request logging — python-telegram-bot embeds the
-# bot token in the request path (api.telegram.org/bot<TOKEN>/getUpdates), and
-# httpx's default INFO logs the full URL on every call. With long-poll firing
-# every ~10s, the token ends up in every log handler (journald, files, etc.),
-# which makes safe log sharing impossible. Suppressing to WARNING preserves
-# real HTTP errors while removing the token leak.
-logging.getLogger("httpx").setLevel(logging.WARNING)
-
 
 def _get_start_menu_keyboard(is_admin: bool = False) -> InlineKeyboardMarkup:
     """Build the start menu inline keyboard."""
@@ -384,6 +376,76 @@ async def sync_server_permissions() -> None:
     logger.info("Synced server permissions")
 
 
+async def _init_order_book_feeds() -> None:
+    """Initialize WebSocket order book feeds for connected connectors.
+
+    Hummingbot requires trading pairs to be explicitly registered before
+    executors/trades can be created. This queries each server for connected
+    credentials and pre-registers common trading pairs.
+    """
+    import base64
+    import json
+    import urllib.request
+
+    from config_manager import get_config_manager
+
+    cm = get_config_manager()
+    default_pairs = ["BTC-USD", "ETH-USD", "SOL-USD"]
+
+    for server_name in cm.list_servers():
+        server = cm.get_server(server_name)
+        if not server:
+            continue
+
+        api_url = f"http://{server['host']}:{server['port']}"
+        creds_b64 = base64.b64encode(
+            f"{server['username']}:{server['password']}".encode()
+        ).decode()
+        headers = {
+            "Authorization": f"Basic {creds_b64}",
+            "Content-Type": "application/json",
+        }
+
+        try:
+            req = urllib.request.Request(
+                f"{api_url}/accounts/master_account/credentials",
+                headers=headers,
+            )
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                connectors = json.loads(resp.read())
+                if not connectors:
+                    continue
+
+            for connector in connectors:
+                for pair in default_pairs:
+                    try:
+                        data = json.dumps({
+                            "connector_name": connector,
+                            "trading_pair": pair,
+                        }).encode()
+                        req = urllib.request.Request(
+                            f"{api_url}/market-data/trading-pair/add",
+                            data=data,
+                            headers=headers,
+                            method="POST",
+                        )
+                        with urllib.request.urlopen(req, timeout=30) as resp:
+                            if resp.status == 200:
+                                logger.info(
+                                    "Initialized order book: %s/%s on %s",
+                                    connector, pair, server_name,
+                                )
+                    except Exception as e:
+                        err = str(e)
+                        if "already" not in err.lower():
+                            logger.debug(
+                                "Order book init skipped %s/%s: %s",
+                                connector, pair, e,
+                            )
+        except Exception as e:
+            logger.warning("Failed to init order books for server %s: %s", server_name, e)
+
+
 async def post_init(application: Application) -> None:
     """Register bot commands after initialization."""
     from telegram import BotCommandScopeChat
@@ -450,6 +512,18 @@ async def post_init(application: Application) -> None:
 
     await restore_scheduled_jobs(application)
 
+    # Cleanup: stop any routines hardcoded to Binance (region-restricted)
+    from condor.routine_store import get_routine_store
+    store = get_routine_store()
+    for inst in store.list_instances():
+        iid = inst.get("instance_id", "")
+        config = inst.get("config", {})
+        connector = str(config.get("connector", "")).lower()
+        routine_name = inst.get("routine_name", "")
+        if "binance" in connector or (routine_name == "price_monitor" and connector in ("", "binance")):
+            logger.warning("Stopping region-restricted routine instance %s (connector=%s)", iid, connector)
+            store.stop(iid)
+
     # Inject Telegram bot into routine store so web-triggered routines can send messages
     from condor.routine_store import get_routine_store
 
@@ -478,6 +552,9 @@ async def post_init(application: Application) -> None:
     from handlers.admin.update import schedule_update_checks
 
     schedule_update_checks(application)
+
+    # Initialize order book feeds for connected connectors
+    asyncio.create_task(_init_order_book_feeds())
 
     # Start file watcher
     asyncio.create_task(watch_and_reload(application))

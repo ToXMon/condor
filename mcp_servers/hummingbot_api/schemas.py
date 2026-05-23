@@ -45,20 +45,15 @@ class SetupConnectorRequest(BaseModel):
 
     connector: str | None = Field(
         default=None,
-        description="Exchange connector name (e.g., 'binance', 'coinbase_pro'). Leave empty to list available connectors.",
-        examples=["binance", "coinbase_pro", "kraken", "gate_io"],
+        description="Exchange connector name (e.g., 'coinbase_advanced_trade'). Leave empty to list available connectors.",
+        examples=["coinbase_advanced_trade", "kraken", "gate_io"],
     )
 
     credentials: dict[str, Any] | None = Field(
         default=None,
         description="Credentials object with required fields for the connector. Leave empty to see required fields first.",
         examples=[
-            {"binance_api_key": "your_api_key", "binance_secret_key": "your_secret"},
-            {
-                "coinbase_pro_api_key": "your_key",
-                "coinbase_pro_secret_key": "your_secret",
-                "coinbase_pro_passphrase": "your_passphrase",
-            },
+            {"coinbase_advanced_trade_api_key": "your_api_key", "coinbase_advanced_trade_api_secret": "your_secret"},
         ],
     )
 
@@ -354,25 +349,24 @@ class GatewayConfigRequest(BaseModel):
     Resource Types:
     - chains: Blockchain chains (get all chains)
     - networks: Network configurations (list, get, update) - format: 'chain-network'
-    - tokens: Token configurations (list, add, delete, save) per network
+    - tokens: Token configurations (list, add, delete) per network
     - connectors: DEX connector configurations (list, get, update)
-    - pools: Liquidity pools (list, add, delete, save) per connector/network
+    - pools: Liquidity pools (list, add) per connector/network
     - wallets: Wallet management (add, delete) for blockchain chains
 
     Actions:
     - list: List available resources
     - get: Get specific resource configuration
     - update: Update resource configuration
-    - add: Add new resource (tokens, pools, wallets) - requires full details
-    - delete: Delete resource (tokens, pools, wallets)
-    - save: Save resource by address only (tokens, pools) - auto-fetches details
+    - add: Add new resource (tokens, pools, wallets)
+    - delete: Delete resource (tokens, wallets)
     """
 
     resource_type: Literal["chains", "networks", "tokens", "connectors", "pools", "wallets"] = Field(
         description="Type of resource to manage"
     )
 
-    action: Literal["list", "get", "update", "add", "delete", "save"] = Field(
+    action: Literal["list", "get", "update", "add", "delete"] = Field(
         description="Action to perform on the resource"
     )
 
@@ -386,9 +380,9 @@ class GatewayConfigRequest(BaseModel):
 
     connector_name: str | None = Field(
         default=None,
-        description="DEX connector name (e.g., 'meteora', 'raydium', 'orca', 'uniswap'). "
+        description="DEX connector name (e.g., 'meteora', 'raydium', 'uniswap'). "
                     "Required for connector operations and pool list operations",
-        examples=["meteora", "raydium", "orca", "uniswap", "pancakeswap"]
+        examples=["meteora", "raydium", "uniswap", "pancakeswap"]
     )
 
     # Configuration data
@@ -635,7 +629,7 @@ class GatewayCLMMRequest(BaseModel):
     # Common parameters
     connector: str | None = Field(
         default=None,
-        description="CLMM connector name (required). Examples: 'meteora', 'raydium', 'orca', 'uniswap', 'pancakeswap'"
+        description="CLMM connector name (required). Examples: 'meteora', 'raydium', 'uniswap'"
     )
 
     network: str | None = Field(

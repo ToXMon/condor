@@ -89,10 +89,18 @@ export function ChatPanel({ isOpen, onToggle }: ChatPanelProps) {
     }
   }, [chat.activeSlot, pendingSession]);
 
+  // Clear pending state on error
+  useEffect(() => {
+    if (chat.lastError && pendingSession) {
+      setPendingSession(false);
+    }
+  }, [chat.lastError, pendingSession]);
+
   const handleNewSession = (mode: string) => {
     setPendingSession(true);
     onToggle(true);
-    chat.startSession("claude-code", mode);
+    // Use zhipu (z.ai) as default — matches Telegram /agent default
+    chat.startSession("zhipu:glm-5.1", mode);
     setShowNewMenu(false);
   };
 
@@ -225,7 +233,19 @@ export function ChatPanel({ isOpen, onToggle }: ChatPanelProps) {
 
         {/* Messages area */}
         <div className="flex-1 overflow-y-auto px-4 py-4">
-          {pendingSession && !activeSlot ? (
+          {chat.lastError && (
+            <div className="mb-4 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3">
+              <p className="text-sm font-medium text-red-200">Session Error</p>
+              <p className="mt-1 text-xs text-[var(--color-text-muted)]">{chat.lastError}</p>
+              <button
+                onClick={() => chat.clearError()}
+                className="mt-2 rounded bg-red-600/50 px-3 py-1 text-xs text-white hover:bg-red-600"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+          {pendingSession && !activeSlot && !chat.lastError ? (
             <div className="flex h-full flex-col items-center justify-center text-center">
               <div className="relative mb-4">
                 <div className="h-12 w-12 rounded-full border-2 border-[var(--color-primary)]/20" />

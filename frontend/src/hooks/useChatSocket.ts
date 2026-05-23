@@ -48,6 +48,7 @@ export function useChatSocket() {
     request_id: string;
     summary: string;
   } | null>(null);
+  const [lastError, setLastError] = useState<string | null>(null);
 
   // Helpers to update a specific slot's messages
   const updateSlotMessages = useCallback(
@@ -274,9 +275,16 @@ export function useChatSocket() {
           setStreamingSlotId(null);
           break;
 
-        case "error":
+        case "error": {
+          const errMsg = (data.message as string) || "Unknown error";
+          setLastError(errMsg);
           setStreamingSlotId(null);
+          // If a session_start failed, remove pending state by creating a dummy error slot
+          if (slotId) {
+            currentAssistantMsg.current[slotId] = null;
+          }
           break;
+        }
 
         case "heartbeat":
           break;
@@ -352,6 +360,8 @@ export function useChatSocket() {
     isStreaming,
     streamingSlotId,
     permissionRequest,
+    lastError,
+    clearError: () => setLastError(null),
     connect,
     disconnect,
     sendMessage,

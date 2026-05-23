@@ -130,7 +130,7 @@ async def handle_trade_position(
         position = positions[position_index]
 
         # Extract position details
-        connector_name = position.get("connector_name", "binance_perpetual")
+        connector_name = position.get("connector_name", "coinbase_advanced_trade")
         trading_pair = position.get("trading_pair", "BTC-USDT")
         amount = position.get("amount", 0)
         side = (

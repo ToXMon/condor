@@ -138,11 +138,15 @@ async def get_or_create_session(
             None  # None triggers auto-detection based on model size
         )
 
+        # Allow per-user base_url override (e.g. custom zhipu endpoint, LM Studio URL)
+        base_url = agent_prefs.get("model_base_url") or None
+
         client = PydanticAIClient(
             model=agent_key,
             mcp_servers=mcp_servers,
             permission_callback=permission_callback,
             extra_env=extra_env,
+            base_url=base_url,
             tool_filter_mode=tool_filter_mode,  # Auto-detects if None
         )
     else:
@@ -162,7 +166,13 @@ async def get_or_create_session(
         # Build initial context about server and permissions
         initial_context = ""
         if user_id:
-            initial_context = build_initial_context(user_id, chat_id, user_data, agent_key=agent_key, platform=platform)
+            try:
+                initial_context = await build_initial_context(
+                    user_id, chat_id, user_data, agent_key=agent_key, platform=platform
+                )
+            except Exception:
+                log.warning("Failed to build initial context for chat %s", chat_id)
+                initial_context = ""
 
         if initial_context and not lazy_context:
             # Eager: send context now (blocks until agent processes it)

@@ -17,7 +17,7 @@ class Config(BaseModel):
         default="SOL-USDC", description="Trading pair (e.g. SOL-USDC)"
     )
     amount: float = Field(default=1.0, description="Amount to quote")
-    cex_connector: str = Field(default="binance", description="CEX connector")
+    cex_connector: str = Field(default="coinbase_advanced_trade", description="CEX connector")
     dex_connector: str = Field(default="jupiter", description="DEX connector")
     dex_network: str = Field(default="solana-mainnet-beta", description="DEX network")
 

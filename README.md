@@ -184,20 +184,58 @@ Preferences are automatically saved and persist across sessions:
 - **@restricted Decorator** - Applied to all command handlers
 - **Secret Masking** - Passwords hidden in UI
 
+## VPS Deployment (Docker + Coinbase)
+
+> **This fork** adds production Docker deployment with Coinbase Advanced Trade as the
+> default exchange (the upstream defaults to Binance, which is region-blocked in many
+> countries). It also adds support for alternative LLM providers (Zhipu AI, OpenRouter,
+> local Ollama) alongside OpenAI.
+
+For the full step-by-step guide including critical fixes and troubleshooting, see
+**[docs/VPS_COINBASE_DEPLOY.md](docs/VPS_COINBASE_DEPLOY.md)**.
+
+Quick start:
+
+```bash
+git clone https://github.com/ToXMon/condor.git
+cd condor
+cp .env.example .env          # Fill in your secrets
+cp docker-compose.example.yml docker-compose.yml
+docker compose up -d
+```
+
+Then connect Coinbase in Telegram via `/keys`.
+
+### What's different from upstream
+
+| Area | Upstream | This Fork |
+|---|---|---|
+| Default exchange | Binance (`BTC-USDT`) | Coinbase Advanced Trade (`BTC-USD`) |
+| Deployment | `make install` (local/tmux) | Docker Compose (production-ready) |
+| LLM providers | OpenAI only | OpenAI + Zhipu AI + OpenRouter + Ollama |
+| Web dashboard | No Docker config | Multi-stage Dockerfile with frontend build |
+
 ## Configuration Files
 
 ### `.env`
 ```bash
 TELEGRAM_TOKEN=your_bot_token
-ADMIN_USER_ID=123456789
-OPENAI_API_KEY=sk-...                    # Optional, for AI features
-OPENROUTER_API_KEY=sk-or-...             # Optional, unlocks the OpenRouter LLM picker
+ADMIN_USER_ID=123456789                    # Your user ID, NOT the bot ID
+POSTGRES_PASSWORD=changeme                 # For Docker Compose stack
+
+# LLM — at least one required for AI agents
+OPENAI_API_KEY=sk-...                      # Optional, for OpenAI
+ZHIPU_API_KEY=your_zhipu_key               # Optional, for Zhipu AI (z.ai)
+OPENROUTER_API_KEY=sk-or-...               # Optional, unlocks the OpenRouter picker
 ```
 
 > **OpenRouter:** Add `OPENROUTER_API_KEY` to `.env`, then in `/agent → Change LLM`
 > select **OpenRouter — Pick Model**. The picker fetches the live catalog and shows
 > only models that support tool-calling. Get a key at
 > [openrouter.ai/keys](https://openrouter.ai/keys).
+
+> **Zhipu AI (z.ai):** Set `ZHIPU_API_KEY` and optionally `ZHIPU_BASE_URL` in `.env`.
+> In the Telegram `/agent` menu, select model `zhipu:glm-5.1`.
 
 ### `config.yml` (auto-created on first run)
 ```yaml

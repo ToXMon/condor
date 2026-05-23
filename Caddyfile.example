@@ -1,0 +1,15 @@
+# Caddyfile — Condor Reverse Proxy Example
+#
+# Caddy auto-provisions TLS via Let's Encrypt for real domain names.
+# Replace "condor.example.com" with your actual domain.
+#
+# Add this block to your existing Caddyfile, or use as standalone.
+
+condor.example.com {
+	reverse_proxy condor:8088
+
+	log {
+		output stdout
+		format console
+	}
+}

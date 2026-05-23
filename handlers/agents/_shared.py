@@ -82,6 +82,7 @@ AGENT_OPTIONS: dict[str, dict[str, str]] = {
     "gemini": {"label": "Gemini CLI"},
     "copilot": {"label": "GitHub Copilot CLI"},
     "codex": {"label": "ChatGPT Codex"},
+    "zhipu:": {"label": "Zhipu AI (z.ai) — GLM-5.1"},
     "ollama:": {"label": "Ollama — Default Model"},
     "lmstudio:": {"label": "LM Studio — Default Model"},
     # Sentinel — clicking this opens the OpenRouter model picker (handlers/agents/menu.py).
@@ -333,16 +334,25 @@ def build_mcp_servers_for_session(
 
     api_url = f"http://{server['host']}:{server['port']}"
 
+    # Resolve default connector from user preferences
+    from condor.preferences import get_general_prefs
+    general_prefs = get_general_prefs(user_data) if user_data else {}
+    default_connector = general_prefs.get("default_connector", "")
+
+    hummingbot_args = [
+        "run", "python", "-m", "mcp_servers.hummingbot_api",
+        "--url", api_url,
+        "--username", server["username"],
+        "--password", server["password"],
+        "--server-name", server_name,
+    ]
+    if default_connector:
+        hummingbot_args.extend(["--default-connector", default_connector])
+
     mcp_hummingbot = {
         "name": "mcp-hummingbot",
         "command": "uv",
-        "args": [
-            "run", "python", "-m", "mcp_servers.hummingbot_api",
-            "--url", api_url,
-            "--username", server["username"],
-            "--password", server["password"],
-            "--server-name", server_name,
-        ],
+        "args": hummingbot_args,
         "env": [],
     }
 
@@ -381,26 +391,29 @@ def build_mcp_servers_for_agent(
 
     api_url = f"http://{server['host']}:{server['port']}"
 
+    hummingbot_args = [
+        "run", "python", "-m", "mcp_servers.hummingbot_api",
+        "--url", api_url,
+        "--username", server["username"],
+        "--password", server["password"],
+        "--server-name", server_name,
+    ]
+
     mcp_hummingbot = {
         "name": "mcp-hummingbot",
         "command": "uv",
-        "args": [
-            "run", "python", "-m", "mcp_servers.hummingbot_api",
-            "--url", api_url,
-            "--username", server["username"],
-            "--password", server["password"],
-            "--server-name", server_name,
-        ],
+        "args": hummingbot_args,
         "env": [],
     }
 
     return [mcp_hummingbot, condor]
 
 
-def build_initial_context(user_id: int, chat_id: int | str, user_data: dict | None = None, agent_key: str | None = None, platform: str = "telegram") -> str:
-    """Build an initial context prompt telling the agent about server, permissions, and formatting rules."""
+async def build_initial_context(user_id: int, chat_id: int | str, user_data: dict | None = None, agent_key: str | None = None, platform: str = "telegram") -> str:
+    """Build an initial context prompt telling the agent about server, permissions, formatting rules, and connected exchanges."""
     from config_manager import ServerPermission, get_config_manager, get_effective_server
     from condor.acp.pydantic_ai_client import is_pydantic_ai_model
+    from condor.preferences import get_general_prefs
 
     cm = get_config_manager()
 
@@ -429,6 +442,31 @@ def build_initial_context(user_id: int, chat_id: int | str, user_data: dict | No
         # Get active server permission for enforcement
         active_perm = cm.get_server_permission(user_id, active_name)
         active_perm_label = active_perm.value.upper() if active_perm else "UNKNOWN"
+
+        # Query connected exchange credentials from Hummingbot API
+        connector_lines: list[str] = []
+        default_connector: str | None = None
+        try:
+            client = await cm.get_client(active_name)
+            accounts = await client.accounts.list_accounts()
+            if accounts:
+                account_name = str(accounts[0])
+                credentials = await client.accounts.list_account_credentials(account_name=account_name)
+                if credentials:
+                    for cred in credentials:
+                        connector_lines.append(f"- {cred}")
+                    # Use user preference or first credential as default
+                    general_prefs = get_general_prefs(user_data) if user_data else {}
+                    default_connector = general_prefs.get("default_connector")
+                    if not default_connector and connector_lines:
+                        default_connector = credentials[0]
+        except Exception as e:
+            log.warning("Failed to query credentials for context: %s", e)
+
+        log.info(
+            "build_initial_context: user=%s server=%s connectors=%s default=%s",
+            user_id, active_name, connector_lines, default_connector,
+        )
 
         # For ACP agents (Claude Code): instruct them to preload MCP tools via ToolSearch
         # Pydantic-ai agents get tools directly, no preload needed
@@ -489,6 +527,24 @@ def build_initial_context(user_id: int, chat_id: int | str, user_data: dict | No
             "- TRADER: Can trade, view balances, and manage own settings.",
             "- Enforce the permission level for this server.",
         ])
+
+        # Inject connected exchange info so the LLM knows which connector to use
+        if connector_lines:
+            server_info.extend([
+                "",
+                "Connected exchange credentials (on active server):",
+                *connector_lines,
+            ])
+            if default_connector:
+                server_info.extend([
+                    "",
+                    f"CRITICAL INSTRUCTION — YOU MUST FOLLOW THIS:",
+                    f"Your ONLY available exchange is '{default_connector}'. You do NOT have access to any other exchange.",
+                    f"NEVER call get_market_data, get_portfolio_overview, manage_executors, or any trading tool without specifying connector_name='{default_connector}'.",
+                    f"DO NOT try to 'check available connectors' or 'find exchanges' — there is only one: {default_connector}.",
+                    f"DO NOT try binance, binance_perpetual, or any other exchange — they will fail with region errors.",
+                    f"Every single market data or trading tool call MUST include connector_name='{default_connector}'.",
+                ])
 
         sections.append("\n".join(server_info))
 

@@ -64,6 +64,7 @@ class Settings(BaseModel):
     api_password: str = Field(default="admin")
     server_name: str = Field(default="default")
     default_account: str = Field(default="master_account")
+    default_connector: str = Field(default="")  # Fallback connector for market data / trading tools
 
     # Connection settings
     connection_timeout: float = Field(default=30.0)
